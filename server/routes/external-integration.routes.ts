@@ -5,8 +5,15 @@ import express, { Request, Response, NextFunction } from 'express';
 import externalIntegrationService from '../services/external-integration.service';
 import { Logger } from '../utils/logger';
 import crypto from 'crypto';
+import { z } from 'zod';
 
 const router = express.Router();
+
+const webhookPayloadSchema = z.object({
+  event: z.string(),
+  data: z.record(z.any()),
+  timestamp: z.string().optional()
+});
 const logger = new Logger('ExternalIntegrationRoutes');
 
 // ============================================
@@ -300,15 +307,31 @@ router.get('/api/v1/external/config/info', (req: Request, res: Response) => {
  * 
  * Receive webhook events dari external app
  */
-router.post('/api/v1/webhooks/external-app', (req: Request, res: Response) => {
+router.post('/api/v1/webhooks/external-app', async (req: Request, res: Response) => {
   const signature = req.headers['x-webhook-signature'] as string;
-  const payload = JSON.stringify(req.body);
+  const rawPayload = JSON.stringify(req.body);
   const eventId = crypto.randomUUID();
 
   try {
+    // Validate event structure
+    const validationResult = webhookPayloadSchema.safeParse(req.body);
+    if (!validationResult.success) {
+      logger.warn('Invalid webhook payload structure', { eventId, errors: validationResult.error.issues });
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid webhook payload structure',
+          details: validationResult.error.issues,
+        },
+      });
+    }
+
+    const payload = validationResult.data;
+
     // Verify signature
     const isValid = externalIntegrationService.verifyWebhookSignature(
-      payload,
+      rawPayload,
       signature
     );
 
@@ -323,19 +346,13 @@ router.post('/api/v1/webhooks/external-app', (req: Request, res: Response) => {
       });
     }
 
-    // Process webhook event
-    const event = req.body;
     logger.info('Webhook event received', {
       eventId,
-      eventType: event.event,
-      berkasId: event.data?.berkasId,
+      eventType: payload.event,
+      berkasId: payload.data?.berkasId,
     });
 
-    // TODO: Implementasi webhook processing
-    // - Validate event structure
-    // - Update local state
-    // - Trigger notifications if needed
-    // - Save to webhook_events table
+    await externalIntegrationService.processWebhook(eventId, payload, signature, rawPayload);
 
     return res.status(200).json({
       success: true,
