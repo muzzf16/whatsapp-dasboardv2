@@ -1,4 +1,4 @@
-const db = require('./db');
+const db = require('../db');
 
 db.serialize(() => {
     db.run("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'", (err) => {
