@@ -39,6 +39,7 @@ class Manager {
 
     getAllConnections() {
         return Array.from(this.connections.values()).map(conn => ({
+            id: conn.connectionId,
             connectionId: conn.connectionId,
             status: conn.connectionStatus,
         }));
@@ -50,6 +51,11 @@ class Manager {
             try {
                 const dirs = fs.readdirSync(authDirBase, { withFileTypes: true })
                     .filter(dirent => dirent.isDirectory())
+                    .filter(dirent => {
+                        // Only restore sessions that have actual auth data
+                        const credsPath = path.join(authDirBase, dirent.name, 'creds.json');
+                        return fs.existsSync(credsPath);
+                    })
                     .map(dirent => dirent.name);
 
                 console.log(`[Manager] Found ${dirs.length} saved sessions.`);

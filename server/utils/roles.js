@@ -1,12 +1,16 @@
-const ROLE_ORDER = ['viewer', 'operator', 'supervisor', 'admin'];
+const ROLE_ORDER = ['operator', 'admin'];
 
 function normalizeRole(role) {
     if (typeof role !== 'string') {
-        return 'viewer';
+        return 'operator';
     }
 
     const normalized = role.trim().toLowerCase();
-    return normalized === 'user' ? 'operator' : normalized;
+    // Map all legacy roles to 'operator'
+    if (['user', 'viewer', 'supervisor'].includes(normalized)) {
+        return 'operator';
+    }
+    return normalized === 'admin' ? 'admin' : 'operator';
 }
 
 function isValidRole(role) {
@@ -36,3 +40,4 @@ module.exports = {
     hasMinimumRole,
     hasAnyRole,
 };
+

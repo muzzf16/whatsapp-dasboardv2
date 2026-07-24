@@ -26,7 +26,7 @@ const app = express();
 const server = http.createServer(app);
 
 const PORT = process.env.PORT || 4000;
-const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:3000,http://localhost:3001,http://localhost:3003,http://localhost:5173,http://127.0.0.1:3000,https://wa.kenes.biz.id,https://www.wa.kenes.biz.id")
+const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:3000,http://localhost:3001,http://localhost:3003,http://localhost:5173,http://127.0.0.1:3000,https://wa.bprbaperabatang.com,https://www.wa.bprbaperabatang.com")
     .split(',')
     .map(origin => origin.trim())
     .filter(Boolean);

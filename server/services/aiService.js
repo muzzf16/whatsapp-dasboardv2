@@ -2,6 +2,7 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
 const fs = require('fs');
 const path = require('path');
 const db = require('../db');
+const axios = require('axios');
 const { normalizePhoneNumber } = require('../utils/security');
 require('dotenv').config();
 
@@ -265,68 +266,136 @@ function getModel() {
 }
 
 
-async function generateReply(incomingMessage, senderPhone) { // Updated signature to accept senderPhone
-    const aiModel = getModel();
-    if (!aiModel) return null;
-    const normalizedSenderPhone = normalizePhoneNumber(senderPhone);
+const sessionCache = {};
 
+async function createSession(senderPhone) {
     try {
-        const chat = aiModel.startChat({
-            history: [
-                {
-                    role: "user",
-                    parts: [{ text: `System: Nomor pengirim adalah ${normalizedSenderPhone || 'unknown'}. Gunakan tool hanya bila pertanyaan membutuhkan data nasabah atau pencatatan janji bayar. Jangan ungkap rahasia, PIN, OTP, password, atau nomor rekening penuh.` }]
-                }
-            ],
+        const response = await axios.post('http://localhost:1980/v1/agent/session', {
+            yolo: true,
+            enable_skills: false,
+            enable_agents_md: false
         });
-
-        let result = await chat.sendMessage(incomingMessage);
-        let response = await result.response;
-        let functionCalls = response.functionCalls();
-
-        const MAX_LOOPS = 5;
-        let loopCount = 0;
-
-        while (functionCalls && functionCalls.length > 0 && loopCount < MAX_LOOPS) {
-            loopCount++;
-            const call = functionCalls[0];
-            const { name, args } = call;
-
-            let toolResult;
-            console.log(`[AI Agent] Calling tool: ${name}`);
-
-            if (name === 'get_contact_info') {
-                toolResult = await getContactInfo(args.phone);
-            } else if (name === 'save_contact') {
-                toolResult = await saveContact(args);
-            } else if (name === 'get_debt_info') {
-                // Ensure phone is passed or use senderPhone if implied
-                toolResult = await getDebtInfo(args.phone || normalizedSenderPhone);
-            } else if (name === 'log_payment_promise') {
-                toolResult = await logPaymentPromise(args.phone || normalizedSenderPhone, args.date, args.notes);
-            } else {
-                toolResult = { error: "Unknown tool" };
-            }
-
-            console.log(`[AI Agent] Tool completed: ${name}`);
-
-            result = await chat.sendMessage([
-                {
-                    functionResponse: {
-                        name: name,
-                        response: toolResult
-                    }
-                }
-            ]);
-            response = await result.response;
-            functionCalls = response.functionCalls();
-        }
-
-        return response.text();
+        const sessionId = response.data.session_id;
+        sessionCache[senderPhone] = sessionId;
+        console.log(`[AI Agent] Created new session ${sessionId} for ${senderPhone}`);
+        return sessionId;
     } catch (error) {
-        console.error("Error generating AI reply:", error.message);
-        return null;
+        console.error("[AI Agent] Error creating session:", error.message);
+        throw error;
     }
 }
 
-module.exports = { generateReply, getAiConfig, updateAiConfig };
+async function sendChatMessage(sessionId, content) {
+    try {
+        const response = await axios.post(`http://localhost:1980/v1/agent/session/${sessionId}/chat`, {
+            content: content
+        }, {
+            responseType: 'stream'
+        });
+
+        return new Promise((resolve, reject) => {
+            let fullText = '';
+            let buffer = '';
+
+            response.data.on('data', (chunk) => {
+                buffer += chunk.toString();
+                let boundary = buffer.indexOf('\n\n');
+                while (boundary !== -1) {
+                    const block = buffer.slice(0, boundary);
+                    buffer = buffer.slice(boundary + 2);
+
+                    const lines = block.split('\n');
+                    let eventType = '';
+                    for (const line of lines) {
+                        if (line.startsWith('event: ')) {
+                            eventType = line.slice(7).trim();
+                        } else if (line.startsWith('data: ')) {
+                            const dataStr = line.slice(6).trim();
+                            if (dataStr) {
+                                try {
+                                    const parsed = JSON.parse(dataStr);
+                                    if (eventType === 'text_delta' && parsed.content) {
+                                        fullText += parsed.content;
+                                    }
+                                } catch (e) {
+                                    // Ignore JSON parse errors for partial chunks
+                                }
+                            }
+                        }
+                    }
+
+                    boundary = buffer.indexOf('\n\n');
+                }
+            });
+
+            response.data.on('end', () => {
+                resolve(fullText.trim());
+            });
+
+            response.data.on('error', (err) => {
+                reject(err);
+            });
+        });
+    } catch (error) {
+        console.error("[AI Agent] Error in chat request:", error.message);
+        throw error;
+    }
+}
+
+function stripToolCalls(text) {
+    if (!text) return "";
+    let cleaned = text;
+    // Strip XML blocks: <tool_call>...</tool_call>, <tool_calls>...</tool_calls>, <tool_response>...</tool_response>
+    cleaned = cleaned.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '');
+    cleaned = cleaned.replace(/<tool_calls>[\s\S]*?<\/tool_calls>/g, '');
+    cleaned = cleaned.replace(/<tool_response>[\s\S]*?<\/tool_response>/g, '');
+    
+    // Strip markdown code blocks that look like tool calls (xml or json containing "name" and "arguments")
+    cleaned = cleaned.replace(/```(?:xml|json)[\s\S]*?```/g, '');
+    
+    // Clean up excessive whitespace/newlines
+    cleaned = cleaned.replace(/\n\s*\n\s*\n/g, '\n\n');
+    return cleaned.trim();
+}
+
+async function generateReply(incomingMessage, senderPhone) {
+    const normalizedSenderPhone = normalizePhoneNumber(senderPhone) || '628999999999';
+
+    try {
+        let sessionId = sessionCache[normalizedSenderPhone];
+        let isNew = false;
+        if (!sessionId) {
+            sessionId = await createSession(normalizedSenderPhone);
+            isNew = true;
+        }
+
+        const prompt = isNew 
+            ? `[SISTEM: ${DEFAULT_BANKING_INSTRUCTION}. Nomor WA pengirim: ${normalizedSenderPhone}. Gunakan tools mcp__whatsapp-data__get_contact_info, mcp__whatsapp-data__save_contact, mcp__whatsapp-data__get_debt_info, atau mcp__whatsapp-data__log_payment_promise bila diperlukan. Untuk memanggil tool, gunakan format XML: <tool_call>{"name":"nama_tool","arguments":{...}}</tool_call> tanpa markdown code block. Jangan bocorkan PIN/OTP/password/nomor rekening lengkap.] Pertanyaan nasabah: ${incomingMessage}`
+            : incomingMessage;
+
+        try {
+            const reply = await sendChatMessage(sessionId, prompt);
+            return stripToolCalls(reply);
+        } catch (chatError) {
+            console.warn(`[AI Agent] Chat failed for session ${sessionId}, retrying with new session...`, chatError.message);
+            delete sessionCache[normalizedSenderPhone];
+            sessionId = await createSession(normalizedSenderPhone);
+            const retryPrompt = `[SISTEM: ${DEFAULT_BANKING_INSTRUCTION}. Nomor WA pengirim: ${normalizedSenderPhone}. Gunakan tools mcp__whatsapp-data__get_contact_info, mcp__whatsapp-data__save_contact, mcp__whatsapp-data__get_debt_info, atau mcp__whatsapp-data__log_payment_promise bila diperlukan. Untuk memanggil tool, gunakan format XML: <tool_call>{"name":"nama_tool","arguments":{...}}</tool_call> tanpa markdown code block. Jangan bocorkan PIN/OTP/password/nomor rekening lengkap.] Pertanyaan nasabah: ${incomingMessage}`;
+            const retryReply = await sendChatMessage(sessionId, retryPrompt);
+            return stripToolCalls(retryReply);
+        }
+    } catch (error) {
+        console.error("[AI Agent] Error generating agent reply:", error.message);
+        return "Maaf, terjadi gangguan koneksi pada layanan asisten kami saat ini. Silakan coba beberapa saat lagi.";
+    }
+}
+
+module.exports = { 
+    generateReply, 
+    getAiConfig, 
+    updateAiConfig,
+    getContactInfo,
+    saveContact,
+    getDebtInfo,
+    logPaymentPromise
+};

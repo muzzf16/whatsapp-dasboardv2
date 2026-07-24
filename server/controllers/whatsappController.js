@@ -1,5 +1,6 @@
 const whatsappService = require('../services/whatsapp');
 const configService = require('../services/configService');
+const databaseService = require('../services/databaseService');
 const qrcode = require('qrcode');
 const approvalService = require('../services/approvalService');
 const contactPolicyService = require('../services/contactPolicyService');
@@ -21,6 +22,11 @@ const startConnectionController = async (req, res) => {
     }
     try {
         await whatsappService.startConnection(connectionId);
+
+        // Auto-assign this session to the creating user
+        await databaseService.grantSessionAccess(req.user.id, connectionId);
+        console.log(`[SessionOwnership] Session '${connectionId}' auto-assigned to user ${req.user.id}`);
+
         res.status(200).json({ status: 'success', message: `Session ${connectionId} initiated.` });
     } catch (error) {
         console.error('Failed to start session:', error);
@@ -74,9 +80,8 @@ const getAllConnectionsController = async (req, res) => {
     try {
         let connections = whatsappService.getAllConnections();
 
-        // PRIVACY: Filter connections based on access for non-admins
+        // Operators only see their own sessions; Admins see all
         if (req.user.role !== 'admin') {
-            const databaseService = require('../services/databaseService');
             const allowedIds = await databaseService.getSessionAccess(req.user.id);
             connections = connections.filter(c => allowedIds.includes(c.id));
         }
