@@ -1,5 +1,5 @@
-const { generateReply } = require('./services/aiService');
-const db = require('./db');
+const { generateReply } = require('../services/aiService');
+const db = require('../db');
 
 // Mock environment or ensure .env is loaded if needed inside aiService
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || "YOUR_TEST_KEY_IF_NEEDED";
