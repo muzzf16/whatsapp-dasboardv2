@@ -73,6 +73,24 @@ export default function Dashboard() {
         setTimeout(() => setNotification({ message: '', type: '' }), 4000);
     };
 
+    const formatPhoneNumber = (input) => {
+        if (!input) return null;
+        const digits = input.replace(/\D/g, '');
+        if (digits.length === 0) return null;
+        let formatted = '';
+        if (digits.startsWith('0')) {
+            formatted = '62' + digits.substring(1);
+        } else if (digits.startsWith('62')) {
+            formatted = digits;
+        } else {
+            formatted = '62' + digits;
+        }
+        if (!formatted.startsWith('62') || formatted.length < 12 || formatted.length > 15) {
+            return null;
+        }
+        return formatted;
+    };
+
     useEffect(() => {
         activeConnectionRef.current = activeConnectionId;
     }, [activeConnectionId]);
@@ -301,8 +319,21 @@ export default function Dashboard() {
     const handleSendMessage = async (e) => {
         e.preventDefault();
         const activeConnection = connections.find(c => c.connectionId === activeConnectionId);
-        if (!sendTo || (!sendMessageText && !selectedFile) || activeConnection?.status !== 'connected') {
-            showNotification('Nomor dan (pesan atau file) harus diisi, dan status harus terhubung.', 'error');
+        if (!sendTo) {
+            showNotification('Nomor telepon harus diisi.', 'error');
+            return;
+        }
+        const formattedNumber = formatPhoneNumber(sendTo);
+        if (!formattedNumber) {
+            showNotification('Nomor telepon tidak valid. Silakan gunakan format nomor Indonesia (misal: 081234567890 atau +6281234567890).', 'error');
+            return;
+        }
+        if (!sendMessageText && !selectedFile) {
+            showNotification('Pesan atau file harus diisi.', 'error');
+            return;
+        }
+        if (activeConnection?.status !== 'connected') {
+            showNotification('Status koneksi tidak terhubung.', 'error');
             return;
         }
         setIsSending(true);
@@ -318,7 +349,7 @@ export default function Dashboard() {
                     type: selectedFile.type,
                     base64: base64,
                 };
-                await sendMessageRequest(fileData);
+                await sendMessageRequest(fileData, formattedNumber);
             };
             reader.onerror = (error) => {
                 console.error("Error reading file:", error);
@@ -326,14 +357,14 @@ export default function Dashboard() {
                 setIsSending(false);
             };
         } else {
-            await sendMessageRequest(null);
+            await sendMessageRequest(null, formattedNumber);
         }
     };
 
-    const sendMessageRequest = async (file) => {
+    const sendMessageRequest = async (file, formattedNumber) => {
         try {
             await axios.post(`${API_URL}/api/${activeConnectionId}/send-message`, {
-                number: sendTo,
+                number: formattedNumber,
                 message: sendMessageText,
                 file: file,
             });
@@ -344,7 +375,7 @@ export default function Dashboard() {
             setSendMessageText('');
             setSelectedFile(null);
             if (isNewChatMode && sendTo) {
-                setSelectedConversationId(sendTo.replace(/\D/g, '') || sendTo);
+                setSelectedConversationId(formattedNumber);
                 setIsNewChatMode(false);
             }
             if (canSendMessages) {
@@ -357,7 +388,7 @@ export default function Dashboard() {
             }
         } catch (error) {
             console.error("Error sending message:", error);
-            showNotification(error.response?.data?.message || 'Gagal mengirim pesan.', 'error');
+            showNotification(error.response?.data?.details || error.response?.data?.message || 'Gagal mengirim pesan.', 'error');
         } finally {
             setIsSending(false);
         }
@@ -371,10 +402,16 @@ export default function Dashboard() {
             return;
         }
         setIsBroadcasting(true);
-        const numbers = broadcastNumbers.split('\n').filter(n => n.trim() !== '');
+        const numbers = broadcastNumbers.split('\n').map(n => n.trim()).filter(n => n.length > 0);
+        const formattedNumbers = numbers.map(formatPhoneNumber);
+        if (formattedNumbers.some(num => num === null)) {
+            showNotification('Ada nomor telepon yang tidak valid. Silakan periksa daftar nomor.', 'error');
+            setIsBroadcasting(false);
+            return;
+        }
         try {
             await axios.post(`${API_URL}/api/${activeConnectionId}/broadcast-message`, {
-                numbers: numbers,
+                numbers: formattedNumbers,
                 message: broadcastMessage,
                 delay: broadcastDelay,
             });
@@ -391,7 +428,7 @@ export default function Dashboard() {
             }
         } catch (error) {
             console.error("Error sending broadcast message:", error);
-            showNotification(error.response?.data?.message || 'Gagal mengirim pesan broadcast.', 'error');
+            showNotification(error.response?.data?.details || error.response?.data?.message || 'Gagal mengirim pesan broadcast.', 'error');
         } finally {
             setIsBroadcasting(false);
         }
@@ -405,7 +442,7 @@ export default function Dashboard() {
             showNotification('Pengaturan webhook berhasil disimpan!', 'success');
         } catch (error) {
             console.error("Error saving webhook:", error);
-            showNotification(error.response?.data?.message || 'Gagal menyimpan pengaturan webhook.', 'error');
+            showNotification(error.response?.data?.details || error.response?.data?.message || 'Gagal menyimpan pengaturan webhook.', 'error');
         } finally {
             setIsSavingWebhook(false);
         }

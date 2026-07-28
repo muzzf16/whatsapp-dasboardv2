@@ -121,10 +121,24 @@ const sendMessageController = async (req, res) => {
         if (error.message.includes('opted out')) {
             return res.status(409).json({ status: 'error', message: error.message });
         }
+        if (error.message.includes('Connection not found')) {
+            return res.status(404).json({ status: 'error', message: error.message });
+        }
+        if (error.message.includes('is not connected') || error.message.includes('WhatsApp is not connected')) {
+            return res.status(503).json({ status: 'error', message: error.message });
+        }
+        // Handle conflict errors (session already in use by another client)
+        if (error.message.includes('conflict') || error.message.includes('Session is already active')) {
+            return res.status(503).json({ 
+                status: 'error', 
+                message: 'Session is already active on another device. Please close WhatsApp on your phone or use a different connection.',
+                details: 'Conflict: WhatsApp session is being used by another client'
+            });
+        }
         if (messageQuotaService.isQuotaExceededError(error)) {
             return res.status(error.statusCode).json({ status: 'error', message: error.message, details: error.details });
         }
-        res.status(500).json({ status: 'error', message: 'Failed to send message.' });
+        res.status(500).json({ status: 'error', message: 'Failed to send message.', details: error.message });
     }
 };
 
@@ -331,7 +345,13 @@ const sendBroadcastMessageController = async (req, res) => {
         if (messageQuotaService.isQuotaExceededError(error)) {
             return res.status(error.statusCode).json({ status: 'error', message: error.message, details: error.details });
         }
-        res.status(500).json({ status: 'error', message: 'Failed to start broadcast.' });
+        if (error.message.includes('Connection not found')) {
+            return res.status(404).json({ status: 'error', message: error.message });
+        }
+        if (error.message.includes('is not connected') || error.message.includes('WhatsApp is not connected')) {
+            return res.status(503).json({ status: 'error', message: error.message });
+        }
+        res.status(500).json({ status: 'error', message: 'Failed to start broadcast.', details: error.message });
     }
 };
 

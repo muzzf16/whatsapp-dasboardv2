@@ -15,6 +15,7 @@ const userRoutes = require('./routes/userRoutes');
 const contactRoutes = require('./routes/contactRoutes');
 const fileRoutes = require('./routes/fileRoutes');
 const approvalRoutes = require('./routes/approvalRoutes');
+const externalIntegrationRoutes = require('./routes/external-integration.routes');
 const { initWhatsApp } = require('./services/whatsapp');
 const googleSheetsService = require('./services/googleSheetsService');
 const { initMCP } = require('./services/mcpService');
@@ -57,6 +58,7 @@ app.use(cors({
     credentials: true
 }));
 app.use(express.json({ limit: '35mb' }));
+app.use('/api', externalIntegrationRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api', whatsappRoutes);
 app.use('/api', schedulerRoutes);

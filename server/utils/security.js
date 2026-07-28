@@ -34,6 +34,12 @@ function normalizePhoneNumber(value) {
         return null;
     }
 
+    // Convert Indonesian numbers starting with 0 to 62xx format
+    // e.g. 0812xxx -> 62812xxx so Baileys JID is valid
+    if (digits.startsWith('0')) {
+        return '62' + digits.slice(1);
+    }
+
     return digits;
 }
 

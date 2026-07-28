@@ -14,7 +14,7 @@ const googleSheetsService = require('../googleSheetsService');
 const { normalizeConnectionId, isSafePath } = require('../../utils/security');
 
 class Client {
-    constructor(connectionId, io) {
+    constructor(connectionId, io, manager) {
         const safeConnectionId = normalizeConnectionId(connectionId);
         if (!safeConnectionId) {
             console.error('FATAL: Invalid connectionId provided to Connection constructor', connectionId);
@@ -33,6 +33,7 @@ class Client {
         this.reconnectDelay = 1000; // ms
         this.reconnectMaxDelay = 30000; // ms
         this.reconnectTimer = null;
+        this.manager = manager;
 
         this.messageProcessor = new MessageProcessor(this.connectionId, this.io, this.sendMessage.bind(this));
 
@@ -187,16 +188,31 @@ class Client {
             messageOptions = { text: message };
         }
 
-        const sentMessage = await this.sock.sendMessage(jid, messageOptions);
+        console.log(`[${this.connectionId}] [SEND] Sending to JID: ${jid}`, { messageLength: message?.length, hasFile: !!file });
+        
+        let sentMessage;
+        try {
+            sentMessage = await this.sock.sendMessage(jid, messageOptions);
+            console.log(`[${this.connectionId}] [SEND] Message accepted by WhatsApp server, id:`, sentMessage?.key?.id);
+        } catch (sendError) {
+            console.error(`[${this.connectionId}] [SEND] Error sending message:`, sendError?.message || sendError);
+            throw sendError;
+        }
 
+        // Check if the message was actually accepted (not just pending)
+        const messageStatus = sentMessage?.status || 'unknown';
+        const isPending = messageStatus === 'PENDING' || (!sentMessage?.status && sentMessage?.key);
+        
         const log = {
             to: jid,
             text: message || (file ? `[File: ${file.name}]` : '[No Content]'),
             timestamp: new Date().toISOString(),
             file: file ? file.name : null,
-            status: sentMessage ? 'sent' : 'failed',
+            status: isPending ? 'pending' : 'sent',
             initiatedByUserId,
             deliverySource,
+            messageId: sentMessage?.key?.id,
+            messageStatus: messageStatus,
         };
 
         try {
@@ -309,6 +325,9 @@ class Client {
                 throw new Error('Refusing to remove unsafe auth path');
             }
             fs.rmSync(this.authDir, { recursive: true, force: true });
+        }
+        if (this.manager) {
+            this.manager.removeConnection(this.connectionId);
         }
     }
 }

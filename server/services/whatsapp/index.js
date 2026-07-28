@@ -28,11 +28,16 @@ const sendMessage = async (connectionId, to, message, file, metadata = {}) => {
     }
 
     const connection = manager.getConnection(connectionId);
-    if (connection) {
-        await connection.sendMessage(to, message, file, metadata);
-    } else {
+    if (!connection) {
         throw new Error('Connection not found.');
     }
+
+    const status = connection.getStatus();
+    if (status.status !== 'connected') {
+        throw new Error(`Connection ${connectionId} is ${status.status}, cannot send message.`);
+    }
+
+    await connection.sendMessage(to, message, file, metadata);
 };
 
 const sendBroadcastMessage = async (connectionId, numbers, message, file, delay, metadata = {}) => {
@@ -43,11 +48,16 @@ const sendBroadcastMessage = async (connectionId, numbers, message, file, delay,
     }
 
     const connection = manager.getConnection(connectionId);
-    if (connection) {
-        await connection.sendBroadcastMessage(permittedNumbers, message, file, delay, metadata);
-    } else {
+    if (!connection) {
         throw new Error('Connection not found.');
     }
+
+    const status = connection.getStatus();
+    if (status.status !== 'connected') {
+        throw new Error(`Connection ${connectionId} is ${status.status}, cannot send broadcast.`);
+    }
+
+    await connection.sendBroadcastMessage(permittedNumbers, message, file, delay, metadata);
 };
 
 const getStatus = (connectionId) => {

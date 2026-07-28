@@ -13,7 +13,7 @@ class Manager {
         if (this.connections.has(connectionId)) {
             return this.connections.get(connectionId);
         }
-        const connection = new Client(connectionId, this.io);
+        const connection = new Client(connectionId, this.io, this);
         this.connections.set(connectionId, connection);
         connection.connect();
         return connection;
@@ -35,6 +35,10 @@ class Manager {
 
     getConnection(connectionId) {
         return this.connections.get(connectionId);
+    }
+
+    removeConnection(connectionId) {
+        this.connections.delete(connectionId);
     }
 
     getAllConnections() {
