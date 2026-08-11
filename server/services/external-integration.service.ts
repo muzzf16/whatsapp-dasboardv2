@@ -5,6 +5,7 @@ import axios, { AxiosInstance, AxiosError } from 'axios';
 import crypto from 'crypto';
 import { Logger } from '../utils/logger';
 import { externalIntegrationConfig, ExternalAppConfig } from '../config/external-integration.config';
+import db from '../db/index.js';
 
 interface SubmitKreditPayload {
   externalAppId: string;
@@ -302,6 +303,55 @@ class ExternalIntegrationService {
     } catch (error) {
       this.logger.error('Webhook signature verification failed', { error: error.message });
       return false;
+    }
+  }
+
+  /**
+   * Process webhook event and save it to the database
+   */
+  async processWebhook(
+    eventId: string,
+    payload: { event: string; data: Record<string, any>; timestamp?: string },
+    signature: string,
+    rawPayload: string
+  ): Promise<void> {
+    try {
+      this.logger.info('Processing webhook event', { eventId, eventType: payload.event });
+
+      const sql = `
+        INSERT INTO webhook_events (
+          event_id, event_type, event_payload, signature, signature_valid, is_processed, processing_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `;
+
+      const signatureValid = true; // since it was verified in the route
+
+      await new Promise<void>((resolve, reject) => {
+        db.run(sql, [
+          eventId,
+          payload.event,
+          rawPayload,
+          signature,
+          signatureValid ? 1 : 0,
+          0,
+          'pending'
+        ], function(err: any) {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
+      // TODO: Implementasi update local state (misal: kredit_berkas atau sync_status) jika diperlukan
+      // Untuk saat ini, business logic update belum sepenuhnya di-define, sehingga kita batasi ke log.
+      this.logger.info('Local state update logic placeholder reached', { eventId, eventType: payload.event });
+
+      // TODO: Trigger notifications if needed
+      // Belum ada NotificationService yang tersedia. Logic notifikasi bisa ditambahkan di sini ke depannya.
+      this.logger.info('Notification trigger logic placeholder reached', { eventId });
+
+    } catch (error) {
+      this.logger.error('Error processing webhook', { eventId, error: error.message });
+      throw error;
     }
   }
 
